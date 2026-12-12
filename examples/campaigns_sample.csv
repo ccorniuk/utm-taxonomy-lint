@@ -1,0 +1,6 @@
+campaign_name,destination_url
+Q2 LinkedIn Launch,https://example.com/demo?utm_source=linkedin&utm_medium=paid-social&utm_campaign=2026-q2-revops-launch&utm_content=carousel-a
+Broken Case and Pair,https://example.com/demo?utm_source=LinkedIn&utm_medium=cpc&utm_campaign=Spring Launch 2026
+Event QR Unassigned,https://example.com/booth?utm_source=event&utm_medium=qr&utm_campaign=2026-q2-summit-booth
+PII Leak Example,https://example.com/pricing?utm_source=newsletter&utm_medium=email&utm_campaign=2026-q2-digest&email=alex@acme.io
+Fragment Bug,https://example.com/guide#cta?utm_source=google&utm_medium=cpc&utm_campaign=2026-q2-search

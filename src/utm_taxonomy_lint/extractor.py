@@ -1,0 +1,303 @@
+"""Extract URLs with line/row provenance from URLs, CSV, Markdown, HTML, and stdin."""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit, urlunsplit
+
+from .models import ExtractedURL
+
+URL_PREFIX_RE = re.compile(r"^https?://", re.IGNORECASE)
+MD_INLINE_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
+MD_AUTOLINK_RE = re.compile(r"<(https?://[^>\s]+)>")
+BARE_URL_RE = re.compile(r"(?<![(\[<\"'=])(https?://[^\s<>\"')\]]+)")
+FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+
+URL_COLUMN_NAMES = {
+    "url",
+    "final_url",
+    "final url",
+    "destination_url",
+    "destination url",
+    "landing_page",
+    "landing page",
+    "link",
+    "href",
+    "campaign_url",
+    "campaign url",
+    "base_url",
+    "base url",
+}
+
+SCAN_EXTENSIONS = {".csv", ".tsv", ".md", ".markdown", ".html", ".htm", ".txt"}
+
+
+class _HTMLLinkParser(HTMLParser):
+    def __init__(self, source: str, context: str, source_domain: str) -> None:
+        super().__init__()
+        self.source = source
+        self.context = context
+        self.source_domain = source_domain
+        self.items: list[ExtractedURL] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        target_attr = None
+        if tag_l in {"a", "area", "link"}:
+            target_attr = "href"
+        elif tag_l == "form":
+            target_attr = "action"
+        if not target_attr:
+            return
+        line, _ = self.getpos()
+        for attr, val in attrs:
+            if attr.lower() == target_attr and val:
+                cleaned = val.strip()
+                if cleaned.startswith(("#", "mailto:", "tel:", "javascript:")):
+                    continue
+                if URL_PREFIX_RE.match(cleaned) or "utm_" in cleaned.lower():
+                    self.items.append(
+                        ExtractedURL(
+                            url=cleaned,
+                            source=self.source,
+                            location=f"line {line} (<{tag_l} {target_attr}>)",
+                            context=self.context,
+                            source_domain=self.source_domain,
+                        )
+                    )
+
+
+def extract_from_html(
+    text: str,
+    source: str,
+    *,
+    context: str = "external",
+    source_domain: str = "",
+) -> list[ExtractedURL]:
+    parser = _HTMLLinkParser(source=source, context=context, source_domain=source_domain)
+    parser.feed(text)
+    return parser.items
+
+
+def extract_from_markdown(
+    text: str,
+    source: str,
+    *,
+    context: str = "external",
+    source_domain: str = "",
+) -> list[ExtractedURL]:
+    items: list[ExtractedURL] = []
+    in_fence = False
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+
+        found_on_line: list[str] = []
+        for match in MD_INLINE_LINK_RE.finditer(line):
+            found_on_line.append(match.group(1).strip())
+        for match in MD_AUTOLINK_RE.finditer(line):
+            found_on_line.append(match.group(1).strip())
+        # Remove markdown links before scanning bare URLs to avoid duplicates
+        stripped_line = MD_INLINE_LINK_RE.sub(" ", line)
+        stripped_line = MD_AUTOLINK_RE.sub(" ", stripped_line)
+        for match in BARE_URL_RE.finditer(stripped_line):
+            url = match.group(1).rstrip(".,;:!?")
+            found_on_line.append(url)
+
+        for url in found_on_line:
+            if url.startswith(("#", "mailto:", "tel:")):
+                continue
+            if URL_PREFIX_RE.match(url) or "utm_" in url.lower():
+                items.append(
+                    ExtractedURL(
+                        url=url,
+                        source=source,
+                        location=f"line {line_no}",
+                        context=context,
+                        source_domain=source_domain,
+                    )
+                )
+    return items
+
+
+def extract_from_csv(
+    text: str,
+    source: str,
+    *,
+    context: str = "external",
+    source_domain: str = "",
+) -> list[ExtractedURL]:
+    items: list[ExtractedURL] = []
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        return items
+
+    headers = [h.strip() for h in reader.fieldnames if h is not None]
+    lower_map = {h.lower(): h for h in headers}
+    utm_cols = [h for h in headers if h.lower().startswith("utm_")]
+    base_col = next((lower_map[c] for c in ("base_url", "base url", "landing_page", "landing page", "url") if c in lower_map), None)
+
+    for row_idx, raw_row in enumerate(reader, start=2):
+        row = {k.strip(): (v or "").strip() for k, v in raw_row.items() if k is not None}
+
+        # Case 1: Structured campaign sheet with base_url + separate utm_* columns
+        if base_col and utm_cols and row.get(base_col):
+            base_val = row[base_col]
+            has_col_utms = any(row.get(c) for c in utm_cols)
+            if has_col_utms and "utm_" not in base_val.lower():
+                parts = urlsplit(base_val)
+                params = [(c.lower(), row[c]) for c in utm_cols if row.get(c) != ""]
+                query = parts.query
+                extra = urlencode(params)
+                combined_q = f"{query}&{extra}" if query else extra
+                assembled = urlunsplit((parts.scheme, parts.netloc, parts.path, combined_q, parts.fragment))
+                items.append(
+                    ExtractedURL(
+                        url=assembled,
+                        source=source,
+                        location=f"row {row_idx} ({base_col} + utm columns)",
+                        context=context,
+                        source_domain=source_domain,
+                    )
+                )
+                continue
+
+        # Case 2: Scan URL columns or any cell starting with http(s)://
+        for header in headers:
+            val = row.get(header, "")
+            if not val:
+                continue
+            if header.lower() in URL_COLUMN_NAMES or URL_PREFIX_RE.match(val):
+                if URL_PREFIX_RE.match(val) or "utm_" in val.lower():
+                    items.append(
+                        ExtractedURL(
+                            url=val,
+                            source=source,
+                            location=f"row {row_idx} ({header})",
+                            context=context,
+                            source_domain=source_domain,
+                        )
+                    )
+    return items
+
+
+def extract_from_lines(
+    text: str,
+    source: str,
+    *,
+    context: str = "external",
+    source_domain: str = "",
+) -> list[ExtractedURL]:
+    items: list[ExtractedURL] = []
+    for line_no, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if URL_PREFIX_RE.match(line) or "utm_" in line.lower():
+            items.append(
+                ExtractedURL(
+                    url=line,
+                    source=source,
+                    location=f"line {line_no}",
+                    context=context,
+                    source_domain=source_domain,
+                )
+            )
+    return items
+
+
+def _detect_stdin_format(text: str) -> str:
+    stripped = text.lstrip()
+    lower = stripped.lower()
+    if lower.startswith(("<!doctype html", "<html", "<a ", "<div", "<nav", "<body")):
+        return "html"
+    first_line = stripped.splitlines()[0] if stripped else ""
+    if "," in first_line and not URL_PREFIX_RE.match(first_line):
+        return "csv"
+    if "](" in text:
+        return "markdown"
+    return "url"
+
+
+def extract_targets(
+    targets: list[str],
+    *,
+    input_format: str = "auto",
+    context: str = "external",
+    source_domain: str = "",
+) -> tuple[list[str], list[ExtractedURL]]:
+    """Resolve CLI targets (URLs, files, directories, or '-' stdin) into ExtractedURL items."""
+    sources: list[str] = []
+    extracted: list[ExtractedURL] = []
+
+    for idx, target in enumerate(targets, start=1):
+        if target == "-":
+            text = sys.stdin.read()
+            sources.append("<stdin>")
+            fmt = _detect_stdin_format(text) if input_format == "auto" else input_format
+            if fmt == "html":
+                extracted.extend(extract_from_html(text, "<stdin>", context=context, source_domain=source_domain))
+            elif fmt == "csv":
+                extracted.extend(extract_from_csv(text, "<stdin>", context=context, source_domain=source_domain))
+            elif fmt == "markdown":
+                extracted.extend(extract_from_markdown(text, "<stdin>", context=context, source_domain=source_domain))
+            else:
+                extracted.extend(extract_from_lines(text, "<stdin>", context=context, source_domain=source_domain))
+            continue
+
+        if URL_PREFIX_RE.match(target):
+            sources.append(target)
+            extracted.append(
+                ExtractedURL(
+                    url=target,
+                    source="<cli>",
+                    location=f"arg {idx}",
+                    context=context,
+                    source_domain=source_domain,
+                )
+            )
+            continue
+
+        path = Path(target)
+        if not path.exists():
+            raise FileNotFoundError(f"Input file or URL not found: {target}")
+
+        files = (
+            sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in SCAN_EXTENSIONS)
+            if path.is_dir()
+            else [path]
+        )
+
+        for file_path in files:
+            sources.append(str(file_path))
+            text = file_path.read_text(encoding="utf-8-sig")
+            suffix = file_path.suffix.lower()
+            fmt = input_format
+            if fmt == "auto":
+                if suffix in {".html", ".htm"}:
+                    fmt = "html"
+                elif suffix in {".csv", ".tsv"}:
+                    fmt = "csv"
+                elif suffix in {".md", ".markdown"}:
+                    fmt = "markdown"
+                else:
+                    fmt = "url"
+
+            if fmt == "html":
+                extracted.extend(extract_from_html(text, str(file_path), context=context, source_domain=source_domain))
+            elif fmt == "csv":
+                extracted.extend(extract_from_csv(text, str(file_path), context=context, source_domain=source_domain))
+            elif fmt == "markdown":
+                extracted.extend(extract_from_markdown(text, str(file_path), context=context, source_domain=source_domain))
+            else:
+                extracted.extend(extract_from_lines(text, str(file_path), context=context, source_domain=source_domain))
+
+    return sources, extracted

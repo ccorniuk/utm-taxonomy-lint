@@ -1,0 +1,55 @@
+{
+  "allowed_sources": [
+    "google",
+    "linkedin",
+    "meta",
+    "youtube",
+    "newsletter",
+    "partner",
+    "webinar",
+    "event"
+  ],
+  "allowed_mediums": [
+    "cpc",
+    "paid-social",
+    "organic-social",
+    "email",
+    "display",
+    "video",
+    "referral",
+    "event",
+    "qr"
+  ],
+  "source_medium_pairs": {
+    "google": ["cpc", "display", "video"],
+    "linkedin": ["paid-social", "organic-social"],
+    "meta": ["paid-social", "organic-social"],
+    "youtube": ["video", "organic-social", "paid-social"],
+    "newsletter": ["email"],
+    "event": ["qr", "event"]
+  },
+  "required_params": [
+    "utm_source",
+    "utm_medium",
+    "utm_campaign"
+  ],
+  "optional_params": [
+    "utm_content",
+    "utm_term",
+    "utm_id"
+  ],
+  "enforce_lowercase": true,
+  "disallow_spaces": true,
+  "campaign_regex": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+  "param_regex": {},
+  "max_param_length": 100,
+  "owned_domains": [
+    "example.com"
+  ],
+  "flag_pii": true,
+  "allow_unknown_utm_params": false,
+  "require_https": true,
+  "warn_ga4_unassigned": true,
+  "allow_unassigned_mediums": [],
+  "ignore_rules": []
+}
