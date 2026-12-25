@@ -5,7 +5,7 @@ description: >-
   a single taxonomy.json contract, predict GA4 Default Channel Grouping
   (catching Unassigned traffic), and build safe UTM links with `utm build`.
   Use when checking allowed sources/mediums, source-medium pairs, lowercase
-  and naming regex rules, internal-UTM session breakage, or PII-in-URL leaks.
+  and naming regex rules, internal-UTM attribution overwrites, or PII-in-URL leaks.
 ---
 
 # UTM Taxonomy Lint — Contract-Driven Attribution Validator & Builder
@@ -15,7 +15,7 @@ Run `utm` (or `utm-taxonomy-lint` / `python -m utm_taxonomy_lint`) to validate c
 ## Non-Negotiable Rules
 
 - **One contract (`taxonomy.json`):** Always validate and build against the team's `taxonomy.json` rather than inventing ad-hoc `utm_source` or `utm_medium` values.
-- **Zero internal UTMs (`UT005`):** Never add UTM parameters to internal website navigation, hero banners, or in-app CTAs. Internal UTMs overwrite the visitor's original acquisition source and split GA4/CRM sessions.
+- **Zero internal UTMs (`UT005`):** Never add UTM parameters to internal website navigation, hero banners, or in-app CTAs. Internal UTMs do not start a new GA4 session, but they overwrite campaign attribution for subsequent events/conversions and pollute campaign reports.
 - **Zero PII in URLs (`UT006`):** Reject any link containing email addresses, phone numbers, SSNs, or sensitive query keys (`email=`, `phone=`, `token=`, `password=`).
 - **Catch GA4 Unassigned before launch (`UT009`):** Check predicted GA4 channels with `utm channel` or `utm lint` so campaign traffic never lands in `Unassigned` unexpectedly.
 

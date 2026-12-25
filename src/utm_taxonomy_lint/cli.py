@@ -6,6 +6,7 @@ import argparse
 import csv
 import io
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -81,11 +82,16 @@ def _cmd_channel(args: argparse.Namespace) -> int:
     medium = args.medium or ""
     campaign = args.campaign or ""
 
-    if first.lower().startswith(("http://", "https://")) or "utm_" in first.lower():
-        pairs = {k.lower(): v for k, v in parse_qsl(urlsplit(first).query, keep_blank_values=True)}
+    is_url_or_qs = first.lower().startswith(("http://", "https://")) or (
+        "utm_" in first.lower() and "=" in first
+    )
+    if is_url_or_qs:
+        parsed = urlsplit(first)
+        query_str = parsed.query if parsed.query else first.lstrip("?")
+        pairs = {k.lower(): v for k, v in parse_qsl(query_str, keep_blank_values=True)}
         source = pairs.get("utm_source", "")
-        medium = pairs.get("utm_medium", "")
-        campaign = pairs.get("utm_campaign", "")
+        medium = pairs.get("utm_medium") or medium
+        campaign = pairs.get("utm_campaign") or campaign
     else:
         source = first
 
@@ -120,22 +126,38 @@ def _cmd_build(args: argparse.Namespace) -> int:
         for row_idx, raw in enumerate(reader, start=2):
             row = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k is not None}
             base_url = row.get("url") or row.get("base_url") or row.get("landing_page") or ""
-            res = build_utm_url(
-                base_url,
-                source=row.get("utm_source") or row.get("source") or "",
-                medium=row.get("utm_medium") or row.get("medium") or None,
-                campaign=row.get("utm_campaign") or row.get("campaign") or "",
-                content=row.get("utm_content") or row.get("content") or None,
-                term=row.get("utm_term") or row.get("term") or None,
-                utm_id=row.get("utm_id") or row.get("id") or None,
-                config=cfg,
-                normalize=args.normalize,
-                sep=args.sep,
-            )
+            try:
+                res = build_utm_url(
+                    base_url,
+                    source=row.get("utm_source") or row.get("source") or "",
+                    medium=row.get("utm_medium") or row.get("medium") or None,
+                    campaign=row.get("utm_campaign") or row.get("campaign") or "",
+                    content=row.get("utm_content") or row.get("content") or None,
+                    term=row.get("utm_term") or row.get("term") or None,
+                    utm_id=row.get("utm_id") or None,
+                    config=cfg,
+                    normalize=args.normalize,
+                    sep=args.sep,
+                )
+            except ValueError as exc:
+                any_invalid = True
+                sys.stderr.write(f"[ERR ] row {row_idx} URL: {exc}\n")
+                rows_out.append(
+                    {
+                        "row": str(row_idx),
+                        "valid": "false",
+                        "ga4_channel": "",
+                        "built_url": "",
+                        "errors": str(exc),
+                    }
+                )
+                continue
+
             if not res.valid:
                 any_invalid = True
-                for f in res.findings:
-                    sys.stderr.write(f"[ERR ] row {row_idx} {f.rule_id}: {f.message} -> {f.recommendation}\n")
+            for f in res.findings:
+                tag = "ERR " if f.severity == "ERROR" else "WARN"
+                sys.stderr.write(f"[{tag}] row {row_idx} {f.rule_id}: {f.message} -> {f.recommendation}\n")
             rows_out.append(
                 {
                     "row": str(row_idx),
@@ -193,6 +215,11 @@ def _cmd_build(args: argparse.Namespace) -> int:
             sys.stderr.write(f"       -> {f.recommendation}\n")
         return 1
 
+    for f in result.findings:
+        if f.severity == "WARNING":
+            sys.stderr.write(f"[WARN] {f.rule_id}: {f.message}\n")
+            sys.stderr.write(f"       -> {f.recommendation}\n")
+
     if args.verbose:
         if result.inferred_medium:
             sys.stderr.write(f"Note: inferred utm_medium='{result.inferred_medium}' from taxonomy.json source_medium_pairs.\n")
@@ -208,9 +235,11 @@ def _cmd_init(args: argparse.Namespace) -> int:
     if target.exists() and not args.force:
         sys.stderr.write(f"Config already exists: {target} (pass --force to overwrite)\n")
         return 1
+    target.parent.mkdir(parents=True, exist_ok=True)
     sample = TaxonomyConfig(
         source_medium_pairs=dict(DEFAULT_SOURCE_MEDIUM_PAIRS),
         owned_domains=["example.com"],
+        allow_unassigned_mediums=["qr", "event", "partner"],
     )
     target.write_text(json.dumps(sample.to_dict(), indent=2) + "\n", encoding="utf-8")
     print(f"Wrote sample taxonomy contract to {target}")
@@ -297,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return args.func(args)
-    except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+    except (FileNotFoundError, ValueError, json.JSONDecodeError, re.error) as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return 2
 

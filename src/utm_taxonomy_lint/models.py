@@ -32,7 +32,7 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
     "UT005": {
         "severity": "ERR",
         "category": "Attribution Integrity",
-        "summary": "Internal-UTM detection: UTM parameters on internal links break GA4/CRM acquisition sessions.",
+        "summary": "Internal-UTM detection: UTM parameters on internal links overwrite campaign attribution for subsequent events/conversions and pollute GA4 campaign reports (without starting a new GA4 session).",
     },
     "UT006": {
         "severity": "ERR",
@@ -60,7 +60,6 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
 DEFAULT_ALLOWED_SOURCES = [
     "google",
     "linkedin",
-    "meta",
     "facebook",
     "instagram",
     "youtube",
@@ -91,7 +90,6 @@ DEFAULT_ALLOWED_MEDIUMS = [
 DEFAULT_SOURCE_MEDIUM_PAIRS: dict[str, list[str]] = {
     "google": ["cpc", "display", "video"],
     "linkedin": ["paid-social", "organic-social"],
-    "meta": ["paid-social", "organic-social"],
     "facebook": ["paid-social", "organic-social"],
     "instagram": ["paid-social", "organic-social"],
     "youtube": ["video", "organic-social", "paid-social"],
@@ -128,7 +126,7 @@ class TaxonomyConfig:
 
     @classmethod
     def from_file(cls, path: Path) -> "TaxonomyConfig":
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             raise ValueError(f"taxonomy.json must contain a JSON object: {path}")
         valid_fields = set(cls.__dataclass_fields__.keys())

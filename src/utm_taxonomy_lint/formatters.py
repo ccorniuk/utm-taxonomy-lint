@@ -7,6 +7,10 @@ import json
 from .models import LintReport
 
 
+def _md_escape(text: str) -> str:
+    return text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("|", "\\|")
+
+
 def format_text(report: LintReport) -> str:
     """Render an ASCII-safe terminal report."""
     lines: list[str] = []
@@ -24,7 +28,9 @@ def format_text(report: LintReport) -> str:
         lines.append(f"GA4 Channels    : {ch_str}")
     lines.append("-" * 68)
 
-    if not report.findings:
+    if report.urls_checked == 0:
+        lines.append("[INFO] No URLs found to inspect.")
+    elif not report.findings:
         lines.append("[PASS] All inspected URLs satisfy the taxonomy.json contract.")
     else:
         for f in report.findings:
@@ -63,10 +69,12 @@ def format_markdown(report: LintReport) -> str:
         lines.append("| GA4 Channel | Tracked Links |")
         lines.append("| :--- | :---: |")
         for ch, cnt in report.channel_breakdown.items():
-            lines.append(f"| {ch} | {cnt} |")
+            lines.append(f"| {_md_escape(ch)} | {cnt} |")
         lines.append("")
 
-    if not report.findings:
+    if report.urls_checked == 0:
+        lines.append("No URLs found to inspect.")
+    elif not report.findings:
         lines.append("All inspected URLs satisfy the `taxonomy.json` contract.")
     else:
         lines.append("## Findings")
@@ -74,12 +82,14 @@ def format_markdown(report: LintReport) -> str:
         lines.append("| Severity | Rule | Location | GA4 Channel | Parameter | Finding | Recommendation |")
         lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
         for f in report.findings:
-            param = f"`{f.param}`" if f.param else "—"
-            ch = f.ga4_channel or "—"
-            loc = f"`{f.source}` ({f.location})"
-            msg = f.message.replace("|", "\\|")
-            rec = f.recommendation.replace("|", "\\|")
-            lines.append(f"| **{f.severity}** | `{f.rule_id}` | {loc} | {ch} | {param} | {msg} | {rec} |")
+            param = f"`{_md_escape(f.param)}`" if f.param else "—"
+            ch = _md_escape(f.ga4_channel) if f.ga4_channel else "—"
+            loc = f"`{_md_escape(f.source)}` ({_md_escape(f.location)})"
+            msg = _md_escape(f.message)
+            rec = _md_escape(f.recommendation)
+            sev = _md_escape(f.severity)
+            rule = _md_escape(f.rule_id)
+            lines.append(f"| **{sev}** | `{rule}` | {loc} | {ch} | {param} | {msg} | {rec} |")
     lines.append("")
     return "\n".join(lines)
 

@@ -2,7 +2,7 @@
 
 **A zero-dependency campaign URL, CSV, Markdown, and HTML UTM validator, GA4 channel predictor, and safe `utm build` CLI driven by a single `taxonomy.json` contract.**
 
-No fragile UTM spreadsheets. No external Python packages. Catches casing drift, GA4 `Unassigned` attribution leakage, internal-UTM session breaks, and PII-in-URL leaks before campaigns go live.
+No fragile UTM spreadsheets. No external Python packages. Catches casing drift, GA4 `Unassigned` attribution leakage, internal-UTM attribution overwrites, and PII-in-URL leaks before campaigns go live.
 
 ---
 
@@ -42,7 +42,7 @@ Attribution rots silently across teams and agencies: one person tags `utm_source
 - **Controlled vocabulary and source/medium pairs (`UT001`, `UT002`):** Validates required parameters (`utm_source`, `utm_medium`, `utm_campaign`), approved source and medium allowlists, and valid `source/medium` combinations.
 - **Lowercase and naming regex enforcement (`UT003`, `UT004`):** Flags uppercase characters, spaces, max-length violations, and `utm_campaign` strings that fail your naming regex.
 - **GA4 Default Channel Grouping predictor and `Unassigned` catch (`UT009` + `utm channel`):** Classifies every tracked link against GA4's published channel rules, flags `Unassigned` traffic before launch (with an `allow_unassigned_mediums` escape hatch), and reports an **Attribution Leakage %** score.
-- **Internal-UTM session breakage detection (`UT005`):** Scans HTML pages, Markdown docs, and same-domain links (`--context internal` / `--source-domain`) to catch internal UTMs before they split GA4/HubSpot sessions.
+- **Internal-UTM attribution overwrite detection (`UT005`):** Scans HTML pages, Markdown docs, and same-domain links (`--context internal` / `--source-domain`) to catch internal UTMs before they overwrite campaign attribution for subsequent events/conversions and pollute GA4 campaign reports (in GA4, campaign changes do not start a new session).
 - **PII-in-URL firewall (`UT006`):** Detects email addresses, phone numbers, SSNs, and sensitive query keys (`email=`, `phone=`, `token=`, `password=`) anywhere in URLs or fragments.
 - **Parameter and URL structure hygiene (`UT007`, `UT008`):** Flags duplicate UTM keys, empty values, typos (`utm_soruce` with fuzzy fix suggestions), `http://` links, double `?` separators, and `#fragment?utm_...` ordering bugs.
 - **Safe `utm build` generator:** Builds single or batch CSV links with optional `--normalize` (lowercase, Unicode accent stripping, `-` or `_` separator via `--sep`) and unambiguous `--medium` inference, refusing to emit invalid links.
@@ -94,7 +94,7 @@ utm-taxonomy-lint report
 ====================================================================
 Sources         : examples/campaigns_sample.csv
 URLs Inspected  : 5 total (4 with UTM params)
-Verdict         : FAIL  |  Compliance Score: 12/100  |  Attribution Leakage: 80% (4 leaking)
+Verdict         : FAIL  |  Compliance Score: 33/100  |  Attribution Leakage: 80% (4 leaking)
 GA4 Channels    : Paid Social: 2, Unassigned: 1, Email: 1
 --------------------------------------------------------------------
 [ERR ] UT003 [utm_source] (examples/campaigns_sample.csv row 3 (destination_url) -> GA4: Paid Social): UTM value 'utm_source=LinkedIn' contains uppercase characters (splits GA4/CRM attribution).

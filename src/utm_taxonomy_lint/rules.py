@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections import Counter
-from urllib.parse import parse_qsl, unquote_plus, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
 
 from .ga4 import classify_ga4_channel
 from .models import ExtractedURL, Finding, LintReport, TaxonomyConfig
@@ -13,6 +13,7 @@ from .models import ExtractedURL, Finding, LintReport, TaxonomyConfig
 EMAIL_PII_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 PHONE_PII_RE = re.compile(r"(?<!\d)(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}(?!\d)")
 SSN_PII_RE = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
+FRAGMENT_UTM_RE = re.compile(r"(?:^|[?&#;])utm_[a-z0-9_]*=", re.IGNORECASE)
 SENSITIVE_PARAM_KEYS = {
     "email",
     "e-mail",
@@ -53,7 +54,14 @@ STANDARD_UTM_KEYS = {
 
 
 def _normalize_host(netloc: str) -> str:
-    host = netloc.strip().lower().split(":", 1)[0]
+    raw = netloc.strip().lower()
+    if not raw:
+        return ""
+    if "://" in raw:
+        host = urlsplit(raw).hostname or ""
+    else:
+        host = urlsplit(f"//{raw}").hostname or ""
+    host = host.rstrip(".")
     if host.startswith("www."):
         host = host[4:]
     return host
@@ -69,6 +77,60 @@ def _domain_matches(host: str, owned_domains: list[str]) -> bool:
         if host == dom or host.endswith(f".{dom}"):
             return True
     return False
+
+
+def _scan_pii_value(
+    item: ExtractedURL,
+    raw_url: str,
+    decoded_v: str,
+    location_desc: str,
+    *,
+    param: str | None = None,
+) -> list[Finding]:
+    hits: list[Finding] = []
+    if EMAIL_PII_RE.search(decoded_v):
+        hits.append(
+            Finding(
+                rule_id="UT006",
+                severity="ERROR",
+                category="Privacy & Security",
+                source=item.source,
+                location=item.location,
+                url=raw_url,
+                param=param,
+                message=f"Email address detected inside {location_desc}.",
+                recommendation="Strip email addresses from URLs to comply with GA4 and privacy policies.",
+            )
+        )
+    elif SSN_PII_RE.search(decoded_v):
+        hits.append(
+            Finding(
+                rule_id="UT006",
+                severity="ERROR",
+                category="Privacy & Security",
+                source=item.source,
+                location=item.location,
+                url=raw_url,
+                param=param,
+                message=f"SSN-like pattern detected inside {location_desc}.",
+                recommendation="Remove sensitive identifiers from URLs immediately.",
+            )
+        )
+    elif PHONE_PII_RE.search(decoded_v):
+        hits.append(
+            Finding(
+                rule_id="UT006",
+                severity="ERROR",
+                category="Privacy & Security",
+                source=item.source,
+                location=item.location,
+                url=raw_url,
+                param=param,
+                message=f"Phone number pattern detected inside {location_desc}.",
+                recommendation="Remove phone numbers from URLs to prevent PII leakage into analytics.",
+            )
+        )
+    return hits
 
 
 def validate_url(
@@ -92,7 +154,7 @@ def validate_url(
     query_pairs = parse_qsl(parts.query, keep_blank_values=True)
     utm_pairs = [(k, v) for k, v in query_pairs if k.lower().startswith("utm_")]
     has_utm = len(utm_pairs) > 0
-    fragment_has_utm = "utm_" in parts.fragment.lower()
+    fragment_has_utm = bool(FRAGMENT_UTM_RE.search(parts.fragment))
 
     # UT008: URL structure & protocol hygiene
     if "UT008" not in ignored:
@@ -136,7 +198,7 @@ def validate_url(
                 )
             )
 
-    # UT006: PII-in-URL checks (run on ALL URLs, tracked or not)
+    # UT006: PII-in-URL checks (run on ALL URLs, tracked or not: query, path, fragment)
     if config.flag_pii and "UT006" not in ignored:
         for k, v in query_pairs:
             kl = k.lower()
@@ -155,72 +217,53 @@ def validate_url(
                         recommendation="Remove PII and credentials from URLs; pass opaque IDs or use server-side POST payloads.",
                     )
                 )
-            elif EMAIL_PII_RE.search(decoded_v):
-                findings.append(
-                    Finding(
-                        rule_id="UT006",
-                        severity="ERROR",
-                        category="Privacy & Security",
-                        source=item.source,
-                        location=item.location,
-                        url=raw_url,
-                        param=k,
-                        message=f"Email address detected inside query parameter '{k}'.",
-                        recommendation="Strip email addresses from URLs to comply with GA4 and privacy policies.",
-                    )
+            else:
+                findings.extend(
+                    _scan_pii_value(item, raw_url, decoded_v, f"query parameter '{k}'", param=k)
                 )
-            elif SSN_PII_RE.search(decoded_v):
-                findings.append(
-                    Finding(
-                        rule_id="UT006",
-                        severity="ERROR",
-                        category="Privacy & Security",
-                        source=item.source,
-                        location=item.location,
-                        url=raw_url,
-                        param=k,
-                        message=f"SSN-like pattern detected inside query parameter '{k}'.",
-                        recommendation="Remove sensitive identifiers from URL parameters immediately.",
-                    )
+
+        if parts.path:
+            decoded_path = unquote(parts.path)
+            findings.extend(_scan_pii_value(item, raw_url, decoded_path, "URL path"))
+
+        if parts.fragment:
+            frag_found = False
+            if "=" in parts.fragment:
+                frag_query = parts.fragment.split("?", 1)[1] if "?" in parts.fragment else parts.fragment
+                for k, v in parse_qsl(frag_query, keep_blank_values=True):
+                    kl = k.lower()
+                    decoded_v = unquote_plus(v)
+                    if kl in SENSITIVE_PARAM_KEYS and decoded_v:
+                        frag_found = True
+                        findings.append(
+                            Finding(
+                                rule_id="UT006",
+                                severity="ERROR",
+                                category="Privacy & Security",
+                                source=item.source,
+                                location=item.location,
+                                url=raw_url,
+                                param=k,
+                                message=f"Sensitive PII/credential parameter '{k}' detected in URL fragment.",
+                                recommendation="Remove PII and credentials from URL fragments.",
+                            )
+                        )
+                    else:
+                        frag_hits = _scan_pii_value(
+                            item, raw_url, decoded_v, f"URL fragment parameter '{k}'", param=k
+                        )
+                        if frag_hits:
+                            frag_found = True
+                            findings.extend(frag_hits)
+            if not frag_found:
+                findings.extend(
+                    _scan_pii_value(item, raw_url, unquote_plus(parts.fragment), "URL fragment")
                 )
-            elif PHONE_PII_RE.search(decoded_v):
-                findings.append(
-                    Finding(
-                        rule_id="UT006",
-                        severity="ERROR",
-                        category="Privacy & Security",
-                        source=item.source,
-                        location=item.location,
-                        url=raw_url,
-                        param=k,
-                        message=f"Phone number pattern detected inside query parameter '{k}'.",
-                        recommendation="Remove phone numbers from URL parameters to prevent PII leakage into analytics.",
-                    )
-                )
-        if parts.fragment and EMAIL_PII_RE.search(unquote_plus(parts.fragment)):
-            findings.append(
-                Finding(
-                    rule_id="UT006",
-                    severity="ERROR",
-                    category="Privacy & Security",
-                    source=item.source,
-                    location=item.location,
-                    url=raw_url,
-                    message="Email address detected inside URL fragment.",
-                    recommendation="Remove PII from URL fragments.",
-                )
-            )
 
     # UT005: Internal-UTM detection
-    is_internal = (
-        item.context == "internal"
-        or is_relative
-        or (
-            bool(item.source_domain)
-            and bool(host)
-            and _normalize_host(item.source_domain) == host
-        )
-    )
+    source_host = _normalize_host(item.source_domain) if item.source_domain else ""
+    same_site = bool(source_host) and bool(host) and (host == source_host or host.endswith(f".{source_host}"))
+    is_internal = item.context == "internal" or is_relative or same_site
     if has_utm and "UT005" not in ignored:
         if is_internal:
             if not config.owned_domains or is_relative or _domain_matches(host, config.owned_domains):
@@ -232,7 +275,7 @@ def validate_url(
                         source=item.source,
                         location=item.location,
                         url=raw_url,
-                        message="Internal link carries UTM parameters, which overwrites original acquisition source and breaks sessions.",
+                        message="Internal link carries UTM parameters, which overwrites campaign attribution for subsequent events/conversions and pollutes GA4 campaign reports (without starting a new GA4 session).",
                         recommendation="Remove UTM parameters from internal site navigation/CTAs; use GA4 events or data attributes instead.",
                     )
                 )
@@ -254,11 +297,11 @@ def validate_url(
                 )
         return False, findings, None
 
-    # Build lowercase map of first non-empty UTM values
+    # Build lowercase map of first non-empty (non-whitespace) UTM values
     utm_map: dict[str, str] = {}
     for k, v in utm_pairs:
         kl = k.lower()
-        if kl not in utm_map and v != "":
+        if kl not in utm_map and v.strip() != "":
             utm_map[kl] = v
 
     ga4_result = classify_ga4_channel(
@@ -269,7 +312,11 @@ def validate_url(
     predicted_channel = ga4_result.channel
 
     # UT007: Duplicate, empty, typo, or unknown utm_* keys
-    known_utm_keys = set(config.required_params) | set(config.optional_params) | STANDARD_UTM_KEYS
+    known_utm_keys = (
+        {k.lower() for k in config.required_params}
+        | {k.lower() for k in config.optional_params}
+        | STANDARD_UTM_KEYS
+    )
     key_counts = Counter(k.lower() for k, _ in utm_pairs)
     if "UT007" not in ignored:
         for k_lower, count in key_counts.items():
@@ -290,21 +337,6 @@ def validate_url(
                 )
         for k, v in utm_pairs:
             kl = k.lower()
-            if k != kl and config.enforce_lowercase:
-                findings.append(
-                    Finding(
-                        rule_id="UT003",
-                        severity="ERROR",
-                        category="Formatting",
-                        source=item.source,
-                        location=item.location,
-                        url=raw_url,
-                        param=k,
-                        ga4_channel=predicted_channel,
-                        message=f"UTM parameter key '{k}' contains uppercase characters.",
-                        recommendation=f"Rename parameter key to lowercase '{kl}'.",
-                    )
-                )
             if v.strip() == "":
                 findings.append(
                     Finding(
@@ -357,9 +389,25 @@ def validate_url(
                 )
             )
 
-    # UT003: Lowercase & space checks
+    # UT003: Lowercase (keys and values) & whitespace checks
     if "UT003" not in ignored:
         for k, v in utm_pairs:
+            kl = k.lower()
+            if k != kl and config.enforce_lowercase:
+                findings.append(
+                    Finding(
+                        rule_id="UT003",
+                        severity="ERROR",
+                        category="Formatting",
+                        source=item.source,
+                        location=item.location,
+                        url=raw_url,
+                        param=k,
+                        ga4_channel=predicted_channel,
+                        message=f"UTM parameter key '{k}' contains uppercase characters.",
+                        recommendation=f"Rename parameter key to lowercase '{kl}'.",
+                    )
+                )
             if not v:
                 continue
             if config.enforce_lowercase and any(ch.isupper() for ch in v):
@@ -377,7 +425,7 @@ def validate_url(
                         recommendation=f"Use lowercase '{v.lower()}' instead.",
                     )
                 )
-            if config.disallow_spaces and (" " in v or "%20" in raw_url and " " in unquote_plus(v)):
+            if config.disallow_spaces and any(ch.isspace() for ch in v):
                 hyphenated = re.sub(r"\s+", "-", v.strip().lower())
                 findings.append(
                     Finding(
@@ -458,7 +506,7 @@ def validate_url(
     if "UT004" not in ignored:
         camp = utm_map.get("utm_campaign", "")
         if camp and config.campaign_regex:
-            if not re.match(config.campaign_regex, camp):
+            if not re.fullmatch(config.campaign_regex, camp):
                 findings.append(
                     Finding(
                         rule_id="UT004",
@@ -475,7 +523,7 @@ def validate_url(
                 )
         for param_name, pattern in config.param_regex.items():
             val = utm_map.get(param_name.lower(), "")
-            if val and not re.match(pattern, val):
+            if val and not re.fullmatch(pattern, val):
                 findings.append(
                     Finding(
                         rule_id="UT004",
@@ -547,6 +595,9 @@ def lint_urls(
     tracked_count = 0
     evaluated_count = 0
     leaking_count = 0
+    error_url_count = 0
+    warn_only_url_count = 0
+    untracked_with_findings = 0
     channel_counts: Counter[str] = Counter()
 
     for item in items:
@@ -555,10 +606,25 @@ def lint_urls(
             tracked_count += 1
             if channel:
                 channel_counts[channel] += 1
-        has_leak = any(f.severity == "ERROR" or f.rule_id == "UT009" for f in item_findings)
-        if is_tracked or has_leak:
+        elif item_findings:
+            untracked_with_findings += 1
+
+        has_error = any(f.severity == "ERROR" for f in item_findings)
+        has_warning = any(f.severity == "WARNING" for f in item_findings)
+        if has_error:
+            error_url_count += 1
+        elif has_warning:
+            warn_only_url_count += 1
+
+        # Exclude UT006 PII findings on untracked URLs from attribution leakage %.
+        has_attr_leak = any(
+            (f.severity == "ERROR" and (is_tracked or f.rule_id != "UT006"))
+            or f.rule_id == "UT009"
+            for f in item_findings
+        )
+        if is_tracked or has_attr_leak:
             evaluated_count += 1
-            if has_leak:
+            if has_attr_leak:
                 leaking_count += 1
         all_findings.extend(item_findings)
 
@@ -567,11 +633,14 @@ def lint_urls(
 
     leakage_pct = (leaking_count / evaluated_count) * 100.0 if evaluated_count > 0 else 0.0
 
-    if len(items) == 0:
+    score_denom = tracked_count + untracked_with_findings
+    if len(items) == 0 or score_denom == 0:
         score = 100
     else:
-        penalty = errors * 12 + warnings * 4
-        score = max(0, 100 - penalty)
+        error_rate = error_url_count / score_denom
+        warn_rate = warn_only_url_count / score_denom
+        penalty = round(error_rate * 100 + warn_rate * 35)
+        score = max(0, min(100, 100 - penalty))
 
     if errors > 0:
         verdict = "FAIL"

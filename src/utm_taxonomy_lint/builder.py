@@ -62,8 +62,10 @@ def build_utm_url(
     cfg = config or TaxonomyConfig()
     raw_base = base_url.strip()
     parts = urlsplit(raw_base)
-    if not parts.scheme or not parts.netloc:
-        raise ValueError(f"Base URL must include scheme and host (e.g. https://example.com/page): {base_url}")
+    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+        raise ValueError(
+            f"Base URL must use http:// or https:// and include a host (e.g. https://example.com/page): {base_url}"
+        )
 
     existing = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not k.lower().startswith("utm_")]
 
@@ -76,7 +78,8 @@ def build_utm_url(
     inferred: str | None = None
     if medium is None or medium.strip() == "":
         inferred = _infer_medium(prep_source, cfg)
-        prep_medium = _prep(inferred) if inferred else ""
+        # Preserve canonical medium from taxonomy.json without re-slugifying with --sep.
+        prep_medium = inferred.strip() if inferred else ""
     else:
         prep_medium = _prep(medium) or ""
 
