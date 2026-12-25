@@ -375,10 +375,58 @@ class TestRegressionFixes(unittest.TestCase):
         # Must NOT collapse unrelated subdomains or prefix lookalikes
         self.assertEqual(classify_ga4_channel("google.example.com", "cpc").channel, "Paid Other")
         self.assertEqual(classify_ga4_channel("evilgoogle.com", "cpc").channel, "Paid Other")
-        # Removed fabricated entries & GitHub is Referral (not Social)
-        self.assertEqual(classify_ga4_channel("stripe", "referral").channel, "Referral")
+        # Official GA4 PDF lists stripe, stripe.com, and checkout.stripe.com under
+        # SOURCE_CATEGORY_SHOPPING, so Stripe referrals classify as Organic Shopping.
+        self.assertEqual(classify_ga4_channel("stripe", "referral").channel, "Organic Shopping")
+        self.assertEqual(classify_ga4_channel("stripe.com", "referral").channel, "Organic Shopping")
+        self.assertEqual(classify_ga4_channel("checkout.stripe.com", "referral").channel, "Organic Shopping")
+        # Not in Google's official PDF: meta stays Paid Other, github stays Referral.
         self.assertEqual(classify_ga4_channel("meta", "paid-social").channel, "Paid Other")
         self.assertEqual(classify_ga4_channel("github", "referral").channel, "Referral")
+
+    def test_official_ga4_pdf_source_categories(self) -> None:
+        from utm_taxonomy_lint.ga4_sources import (
+            GA4_SEARCH_SOURCES,
+            GA4_SHOPPING_SOURCES,
+            GA4_SOCIAL_SOURCES,
+            GA4_VIDEO_SOURCES,
+        )
+
+        # Exact counts extracted from Google's official GA4 Source Categories PDF.
+        self.assertEqual(len(GA4_SEARCH_SOURCES), 129)
+        self.assertEqual(len(GA4_SOCIAL_SOURCES), 592)
+        self.assertEqual(len(GA4_SHOPPING_SOURCES), 52)
+        self.assertEqual(len(GA4_VIDEO_SOURCES), 46)
+        self.assertEqual(
+            len(GA4_SEARCH_SOURCES)
+            + len(GA4_SOCIAL_SOURCES)
+            + len(GA4_SHOPPING_SOURCES)
+            + len(GA4_VIDEO_SOURCES),
+            819,
+        )
+        # Obscure official entries across all 4 categories.
+        # Social
+        self.assertEqual(classify_ga4_channel("askubuntu.com", "referral").channel, "Organic Social")
+        self.assertEqual(classify_ga4_channel("artstation.com", "referral").channel, "Organic Social")
+        self.assertEqual(classify_ga4_channel("ameblo.jp", "referral").channel, "Organic Social")
+        self.assertEqual(classify_ga4_channel("google+", "referral").channel, "Organic Social")
+        # Search
+        self.assertEqual(classify_ga4_channel("biglobe.ne.jp", "referral").channel, "Organic Search")
+        self.assertEqual(classify_ga4_channel("yandex.ru", "referral").channel, "Organic Search")
+        self.assertEqual(classify_ga4_channel("rakuten.co.jp", "referral").channel, "Organic Search")
+        # Video
+        self.assertEqual(classify_ga4_channel("wistia.com", "referral").channel, "Organic Video")
+        self.assertEqual(classify_ga4_channel("youku.com", "referral").channel, "Organic Video")
+        # Shopping
+        self.assertEqual(classify_ga4_channel("walmart.com", "referral").channel, "Organic Shopping")
+        self.assertEqual(classify_ga4_channel("apps.shopify.com", "referral").channel, "Organic Shopping")
+        # AI Assistant default channel rule
+        self.assertEqual(classify_ga4_channel("chatgpt.com", "ai-assistant").channel, "AI Assistant")
+        # Explicit truth checks on meta & stripe
+        self.assertNotIn("meta", GA4_SOCIAL_SOURCES)
+        self.assertIn("stripe", GA4_SHOPPING_SOURCES)
+        self.assertIn("stripe.com", GA4_SHOPPING_SOURCES)
+        self.assertIn("checkout.stripe.com", GA4_SHOPPING_SOURCES)
 
     def test_ga4_direct_and_mobile_push_rules(self) -> None:
         self.assertEqual(classify_ga4_channel("(direct)", "(none)").channel, "Direct")

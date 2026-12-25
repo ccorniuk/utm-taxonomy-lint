@@ -5,6 +5,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .ga4_sources import (
+    GA4_SEARCH_SOURCES,
+    GA4_SHOPPING_SOURCES,
+    GA4_SOCIAL_SOURCES,
+    GA4_VIDEO_SOURCES,
+)
+
 PAID_MEDIUM_RE = re.compile(r"^(?:.*cp.*|ppc|retargeting|paid.*)$", re.IGNORECASE)
 SOCIAL_MEDIUM_RE = re.compile(r"^(?:social|social-network|social-media|sm|social network|social media)$", re.IGNORECASE)
 VIDEO_MEDIUM_RE = re.compile(r"^(?:.*video.*)$", re.IGNORECASE)
@@ -115,283 +122,25 @@ KNOWN_TLDS = (
     ".store",
 )
 
-GA4_SEARCH_SOURCES = {
-    "google",
-    "news.google.com",
-    "scholar.google.com",
-    "images.google.com",
-    "lens.google.com",
-    "search.google.com",
-    "bing",
-    "cn.bing.com",
-    "yahoo",
-    "search.yahoo.com",
-    "r.search.yahoo.com",
-    "duckduckgo",
-    "baidu",
-    "yandex",
-    "ya.ru",
-    "ecosia",
-    "brave",
-    "search.brave.com",
-    "naver",
-    "search.naver.com",
-    "qwant",
-    "ask",
-    "aol",
-    "search.aol.com",
-    "seznam",
-    "sogou",
-    "startpage",
-    "kagi",
-    "daum",
-    "nate",
-    "mojeek",
-    "rambler",
-    "shenma",
-    "haosou",
-    "360.cn",
-    "msn",
-    "live",
-    "biglobe",
-    "goo",
-    "centrum",
-    "eniro",
-    "onet",
-    "ukr",
-    "virgilio",
-    "pchome",
-    "lycos",
-    "excite",
-    "dogpile",
-    "altavista",
-    "alltheweb",
-    "kvasir",
-    "najdi",
-    "startsiden",
-    "terra",
-    "wp",
-    "yam",
-    "szukacz",
-    "alice",
-    "avg",
-    "babylon",
-    "conduit",
-    "incredimail",
-    "infospace",
-    "netscape",
-    "search-results",
-    "tut",
-    "voila",
-    "zhongsou",
-}
-
-GA4_SOCIAL_SOURCES = {
-    "linkedin",
-    "lnkd.in",
-    "facebook",
-    "fb",
-    "fb.me",
-    "instagram",
-    "ig",
-    "twitter",
-    "x",
-    "t.co",
-    "tiktok",
-    "reddit",
-    "old.reddit.com",
-    "new.reddit.com",
-    "np.reddit.com",
-    "out.reddit.com",
-    "amp.reddit.com",
-    "pinterest",
-    "pin.it",
-    "snapchat",
-    "threads",
-    "quora",
-    "whatsapp",
-    "wa.me",
-    "telegram",
-    "t.me",
-    "discord",
-    "discord.gg",
-    "meetup",
-    "tumblr",
-    "vk",
-    "vkontakte",
-    "mastodon",
-    "bluesky",
+# Shortlinks and platform rebrands NOT present in Google's official GA4 Source
+# Categories PDF (fb, ig, lnkd.in, and t.co are already in ga4_sources.py).
+EXTRA_SOCIAL_ALIASES: frozenset[str] = frozenset({
     "bsky.app",
-    "line",
-    "wechat",
-    "weixin",
-    "weibo",
-    "zhihu",
-    "douban",
-    "nextdoor",
-    "pocket",
-    "getpocket",
-    "flipboard",
-    "medium",
-    "hackernews",
-    "ycombinator",
-    "news.ycombinator.com",
-    "producthunt",
-    "glassdoor",
-    "yelp",
-    "tripadvisor",
-    "flickr",
-    "deviantart",
-    "behance",
-    "dribbble",
-    "zalo",
-    "slack",
-    "skype",
-    "messenger",
-    "m.me",
-    "fbmessenger",
-    "signal",
-    "viber",
-    "kakaotalk",
-    "kakao",
-    "naver.me",
-    "digg",
-    "stumbleupon",
-    "foursquare",
-    "swarmapp",
-    "xing",
-    "viadeo",
-    "odnoklassniki",
-    "ok.ru",
-    "livejournal",
-    "wordpress",
-    "blogger",
-    "blogspot",
-    "substack",
-    "patreon",
-    "strava",
-    "goodreads",
-    "letterboxd",
-    "imdb",
-    "last.fm",
-    "soundcloud",
-    "bandcamp",
-    "clubhouse",
-    "lemon8",
-    "xiaohongshu",
-    "rednote",
-    "tieba",
-}
+    "x",
+    "x.com",
+})
 
-GA4_VIDEO_SOURCES = {
-    "youtube",
+EXTRA_VIDEO_ALIASES: frozenset[str] = frozenset({
     "youtu.be",
-    "music.youtube.com",
-    "studio.youtube.com",
-    "vimeo",
-    "twitch",
-    "dailymotion",
-    "wistia",
-    "netflix",
-    "hulu",
-    "rumble",
-    "bilibili",
-    "youku",
-    "iqiyi",
-    "ted",
-    "disneyplus",
-    "peacocktv",
-    "primevideo",
-    "vidyard",
-    "loom",
-    "veoh",
-    "metacafe",
-    "viddler",
-    "rutube",
-    "coub",
-    "odysee",
-    "bitchute",
-    "peertube",
-    "crackle",
-    "tubi",
-    "pluto",
-    "plex",
-}
-
-GA4_SHOPPING_SOURCES = {
-    "amazon",
-    "amzn.to",
-    "ebay",
-    "etsy",
-    "walmart",
-    "shopify",
-    "shop.app",
-    "myshopify",
-    "google shopping",
-    "igshopping",
-    "alibaba",
-    "aliexpress",
-    "mercari",
-    "poshmark",
-    "rakuten",
-    "target",
-    "bestbuy",
-    "wayfair",
-    "zalando",
-    "asos",
-    "shein",
-    "temu",
-    "instacart",
-    "doordash",
-    "ubereats",
-    "grubhub",
-    "newegg",
-    "homedepot",
-    "lowes",
-    "costco",
-    "macys",
-    "nordstrom",
-    "sephora",
-    "ulta",
-    "nike",
-    "adidas",
-    "zappos",
-    "overstock",
-    "wish",
-    "depop",
-    "vinted",
-    "grailed",
-    "stockx",
-    "goat",
-    "reverb",
-    "discogs",
-    "gumtree",
-    "offerup",
-    "craigslist",
-    "flipkart",
-    "myntra",
-    "lazada",
-    "shopee",
-    "mercadolibre",
-    "mercadolivre",
-    "otto",
-    "bol",
-    "cdiscount",
-    "fnac",
-    "argos",
-    "currys",
-    "johnlewis",
-    "boohoo",
-    "farfetch",
-    "ssense",
-    "net-a-porter",
-    "bigcommerce",
-    "woocommerce",
-    "squarespace",
-}
+})
 
 _ALL_EXACT_GA4_SOURCES = (
-    GA4_SEARCH_SOURCES | GA4_SOCIAL_SOURCES | GA4_VIDEO_SOURCES | GA4_SHOPPING_SOURCES
+    GA4_SEARCH_SOURCES
+    | GA4_SOCIAL_SOURCES
+    | GA4_VIDEO_SOURCES
+    | GA4_SHOPPING_SOURCES
+    | EXTRA_SOCIAL_ALIASES
+    | EXTRA_VIDEO_ALIASES
 )
 
 
@@ -446,9 +195,13 @@ def classify_ga4_channel(
         return GA4Classification("Direct", "Source is (direct) or empty and medium is (none), (not set), or empty.")
 
     is_paid = bool(PAID_MEDIUM_RE.match(med))
-    is_social_src = src in GA4_SOCIAL_SOURCES
+    is_official_social = src in GA4_SOCIAL_SOURCES
+    is_social_alias = src in EXTRA_SOCIAL_ALIASES
+    is_social_src = is_official_social or is_social_alias
     is_search_src = src in GA4_SEARCH_SOURCES
-    is_video_src = src in GA4_VIDEO_SOURCES
+    is_official_video = src in GA4_VIDEO_SOURCES
+    is_video_alias = src in EXTRA_VIDEO_ALIASES
+    is_video_src = is_official_video or is_video_alias
     is_shopping_src = src in GA4_SHOPPING_SOURCES or bool(SHOPPING_CAMPAIGN_RE.search(camp))
 
     # 2. Cross-network
@@ -465,11 +218,13 @@ def classify_ga4_channel(
 
     # 5. Paid Social (evaluated before Display in GA4)
     if is_social_src and is_paid:
-        return GA4Classification("Paid Social", f"GA4 social source '{src}' with paid medium '{med}'.")
+        src_label = f"GA4 social source '{src}'" if is_official_social else f"Social alias '{src}' (not in Google's PDF)"
+        return GA4Classification("Paid Social", f"{src_label} with paid medium '{med}'.")
 
     # 6. Paid Video
     if is_video_src and is_paid:
-        return GA4Classification("Paid Video", f"GA4 video source '{src}' with paid medium '{med}'.")
+        src_label = f"GA4 video source '{src}'" if is_official_video else f"Video alias '{src}' (not in Google's PDF)"
+        return GA4Classification("Paid Video", f"{src_label} with paid medium '{med}'.")
 
     # 7. Display
     if DISPLAY_MEDIUM_RE.match(med):
@@ -488,10 +243,14 @@ def classify_ga4_channel(
 
     # 10. Organic Social
     if is_social_src or SOCIAL_MEDIUM_RE.match(med):
+        if is_social_alias and not is_official_social:
+            return GA4Classification("Organic Social", f"Social alias '{src}' (not in Google's PDF) with non-paid medium '{med}'.")
         return GA4Classification("Organic Social", f"Social source '{src}' or social medium '{med}'.")
 
     # 11. Organic Video
     if is_video_src or VIDEO_MEDIUM_RE.match(med):
+        if is_video_alias and not is_official_video:
+            return GA4Classification("Organic Video", f"Video alias '{src}' (not in Google's PDF) with non-paid medium '{med}'.")
         return GA4Classification("Organic Video", f"Video source '{src}' or video medium '{med}'.")
 
     # 12. Organic Search
@@ -522,7 +281,11 @@ def classify_ga4_channel(
     if med.endswith("push") or "mobile" in med or "notification" in med or src == "firebase":
         return GA4Classification("Mobile Push Notifications", f"Source/medium '{src}/{med}' matches GA4 Mobile Push.")
 
-    # 19. Unassigned
+    # 19. AI Assistant (GA4 default channel for chat-based AI platforms)
+    if med == "ai-assistant":
+        return GA4Classification("AI Assistant", "Medium 'ai-assistant' matches GA4 AI Assistant.")
+
+    # 20. Unassigned
     return GA4Classification(
         "Unassigned",
         f"GA4 has no default channel rule matching '{src or '(empty)'} / {med or '(empty)'}'.",
