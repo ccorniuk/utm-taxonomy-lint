@@ -85,6 +85,7 @@ DEFAULT_ALLOWED_MEDIUMS = [
     "partner",
     "event",
     "qr",
+    "ai-assistant",
 ]
 
 DEFAULT_SOURCE_MEDIUM_PAIRS: dict[str, list[str]] = {

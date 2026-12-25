@@ -422,11 +422,67 @@ class TestRegressionFixes(unittest.TestCase):
         self.assertEqual(classify_ga4_channel("apps.shopify.com", "referral").channel, "Organic Shopping")
         # AI Assistant default channel rule
         self.assertEqual(classify_ga4_channel("chatgpt.com", "ai-assistant").channel, "AI Assistant")
+        # All official source entries must already be lowercase and stripped
+        all_official = (
+            GA4_SEARCH_SOURCES
+            | GA4_SOCIAL_SOURCES
+            | GA4_SHOPPING_SOURCES
+            | GA4_VIDEO_SOURCES
+        )
+        self.assertTrue(all(s == s.lower().strip() for s in all_official))
         # Explicit truth checks on meta & stripe
         self.assertNotIn("meta", GA4_SOCIAL_SOURCES)
         self.assertIn("stripe", GA4_SHOPPING_SOURCES)
         self.assertIn("stripe.com", GA4_SHOPPING_SOURCES)
         self.assertIn("checkout.stripe.com", GA4_SHOPPING_SOURCES)
+
+    def test_modern_social_aliases_and_reason_strings(self) -> None:
+        # bluesky and bsky.app must classify identically for referral and cpc
+        for med, expected in (("referral", "Organic Social"), ("cpc", "Paid Social")):
+            channels = {classify_ga4_channel(src, med).channel for src in ("bluesky", "bsky.app")}
+            self.assertEqual(channels, {expected})
+        for src in ("threads", "threads.net", "mastodon"):
+            self.assertEqual(classify_ga4_channel(src, "referral").channel, "Organic Social")
+            self.assertEqual(classify_ga4_channel(src, "cpc").channel, "Paid Social")
+
+        # Reason strings distinguish source match vs. medium match accurately
+        self.assertEqual(
+            classify_ga4_channel("artstation.com", "referral").reason,
+            "Social source 'artstation.com'.",
+        )
+        self.assertEqual(
+            classify_ga4_channel("example.com", "social").reason,
+            "Social medium 'social'.",
+        )
+        self.assertEqual(
+            classify_ga4_channel("wistia.com", "referral").reason,
+            "Video source 'wistia.com'.",
+        )
+        self.assertEqual(
+            classify_ga4_channel("example.com", "video").reason,
+            "Video medium 'video'.",
+        )
+        self.assertEqual(
+            classify_ga4_channel("duckduckgo.com", "referral").reason,
+            "Search source 'duckduckgo'.",
+        )
+        self.assertEqual(
+            classify_ga4_channel("example.com", "organic").reason,
+            "Medium 'organic'.",
+        )
+
+        # Default taxonomy allows Google's official 'ai-assistant' medium (no UT002)
+        self.assertIn("ai-assistant", TaxonomyConfig().allowed_mediums)
+        _, fs, ch = validate_url(
+            ExtractedURL(
+                "https://example.com/?utm_source=chatgpt.com&utm_medium=ai-assistant&utm_campaign=q2",
+                "t",
+                "1",
+            ),
+            TaxonomyConfig(allowed_sources=["chatgpt.com"]),
+        )
+        self.assertEqual(ch, "AI Assistant")
+        self.assertFalse(any(f.rule_id == "UT002" for f in fs))
 
     def test_ga4_direct_and_mobile_push_rules(self) -> None:
         self.assertEqual(classify_ga4_channel("(direct)", "(none)").channel, "Direct")

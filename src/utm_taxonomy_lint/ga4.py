@@ -122,10 +122,15 @@ KNOWN_TLDS = (
     ".store",
 )
 
-# Shortlinks and platform rebrands NOT present in Google's official GA4 Source
-# Categories PDF (fb, ig, lnkd.in, and t.co are already in ga4_sources.py).
+# Shortlinks, platform rebrands, and modern social aliases NOT yet present in
+# Google's official GA4 Source Categories PDF (fb, ig, lnkd.in, and t.co are
+# already in ga4_sources.py).
 EXTRA_SOCIAL_ALIASES: frozenset[str] = frozenset({
+    "bluesky",
     "bsky.app",
+    "mastodon",
+    "threads",
+    "threads.net",
     "x",
     "x.com",
 })
@@ -242,20 +247,34 @@ def classify_ga4_channel(
         return GA4Classification("Organic Shopping", f"Shopping source/campaign '{src}' with non-paid medium.")
 
     # 10. Organic Social
-    if is_social_src or SOCIAL_MEDIUM_RE.match(med):
+    is_social_med = bool(SOCIAL_MEDIUM_RE.match(med))
+    if is_social_src or is_social_med:
         if is_social_alias and not is_official_social:
             return GA4Classification("Organic Social", f"Social alias '{src}' (not in Google's PDF) with non-paid medium '{med}'.")
-        return GA4Classification("Organic Social", f"Social source '{src}' or social medium '{med}'.")
+        if is_social_src and is_social_med:
+            return GA4Classification("Organic Social", f"Social source '{src}' and social medium '{med}'.")
+        if is_social_src:
+            return GA4Classification("Organic Social", f"Social source '{src}'.")
+        return GA4Classification("Organic Social", f"Social medium '{med}'.")
 
     # 11. Organic Video
-    if is_video_src or VIDEO_MEDIUM_RE.match(med):
+    is_video_med = bool(VIDEO_MEDIUM_RE.match(med))
+    if is_video_src or is_video_med:
         if is_video_alias and not is_official_video:
             return GA4Classification("Organic Video", f"Video alias '{src}' (not in Google's PDF) with non-paid medium '{med}'.")
-        return GA4Classification("Organic Video", f"Video source '{src}' or video medium '{med}'.")
+        if is_video_src and is_video_med:
+            return GA4Classification("Organic Video", f"Video source '{src}' and video medium '{med}'.")
+        if is_video_src:
+            return GA4Classification("Organic Video", f"Video source '{src}'.")
+        return GA4Classification("Organic Video", f"Video medium '{med}'.")
 
     # 12. Organic Search
     if is_search_src or med == "organic":
-        return GA4Classification("Organic Search", f"Search source '{src}' or medium 'organic'.")
+        if is_search_src and med == "organic":
+            return GA4Classification("Organic Search", f"Search source '{src}' and medium 'organic'.")
+        if is_search_src:
+            return GA4Classification("Organic Search", f"Search source '{src}'.")
+        return GA4Classification("Organic Search", "Medium 'organic'.")
 
     # 13. Referral
     if med in {"referral", "app", "link"}:
@@ -281,7 +300,8 @@ def classify_ga4_channel(
     if med.endswith("push") or "mobile" in med or "notification" in med or src == "firebase":
         return GA4Classification("Mobile Push Notifications", f"Source/medium '{src}/{med}' matches GA4 Mobile Push.")
 
-    # 19. AI Assistant (GA4 default channel for chat-based AI platforms)
+    # 19. AI Assistant (GA4 default channel: medium exactly matches 'ai-assistant';
+    # see https://support.google.com/analytics/answer/9756891)
     if med == "ai-assistant":
         return GA4Classification("AI Assistant", "Medium 'ai-assistant' matches GA4 AI Assistant.")
 
